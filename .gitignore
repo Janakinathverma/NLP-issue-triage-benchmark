@@ -28,7 +28,7 @@ MANIFEST
 
 # PyInstaller
 #   Usually these files are written by a python script from a template
-#   before PyInstaller builds the exe, so as to inject date/other infos into it.
+#   before PyInstaller builds the exe, to inject date/other infos into it.
 *.manifest
 *.spec
 
@@ -221,3 +221,37 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Virtual Environments
+.venv/
+
+# Python Bytecode & Caches
+*.py[cod]
+
+# IDEs & OS Files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Datasets & Local Cache (re-generated via src/prepare_data.py)
+data/raw/
+data/processed/
+*.parquet
+*.arrow
+
+# Trained Model Artifacts & Checkpoints (heavy binaries)
+models/
+checkpoints/
+wandb/
+mlruns/
+
+# Logs & Temporary Outputs
+nohup.out
+
+# Environment Secrets
+.env.*
