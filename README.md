@@ -1,3 +1,4 @@
+
 # Technical Issue & Bug Triage: Classical NLP vs. Compact Transformer Benchmarking
 
 A self-contained Natural Language Processing (NLP) benchmarking study evaluating classical sparse text representations against compact pretrained Transformer architectures for automated software issue and ticket triage. Rather than treating model selection purely as a leaderboard exercise, this project systematically measures trade-offs across **Macro-**$F_1$, **CPU inference latency**, **model artifact footprint**, **input representation ablations**, and **linguistic failure modes**.
@@ -137,3 +138,14 @@ streamlit run app.py
   $$
 * **Deployment Efficiency:** CPU latency ($\text{ms/sample}$ at `batch_size=1` and `batch_size=32`) and serialized artifact footprint on disk ($\text{MB}$).
 * **Diagnostic Slices:** Input representation ablation (`text_title_only` vs. `text_title_body`), token-length sensitivity (`<20`, `20-128`, `>128`), and qualitative error categorization.
+
+
+## Results
+
+<img width="1050" height="750" alt="cm_logreg_text_title_only" src="https://github.com/user-attachments/assets/8a8c511c-72ea-4188-a9b6-b93a5bf2c72b" />
+
+<img width="1050" height="750" alt="cm_logreg_text_title_body" src="https://github.com/user-attachments/assets/1fe5a563-2ee9-4119-bb98-905da796df98" />
+
+<img width="1050" height="750" alt="cm_linear_svm_text_title_only" src="https://github.com/user-attachments/assets/a6061f99-2ac0-4c22-b271-6584eb060c06" />
+
+<img width="1050" height="750" alt="cm_linear_svm_text_title_body" src="https://github.com/user-attachments/assets/655e7435-5f81-4f6c-8f33-c693cdf1603d" />
