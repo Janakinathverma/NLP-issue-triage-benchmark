@@ -206,4 +206,6 @@ streamlit run app.py
 <img width="1050" height="750" alt="cm_linear_svm_text_title_body" src="https://github.com/user-attachments/assets/655e7435-5f81-4f6c-8f33-c693cdf1603d" />
 
 ![CI Pipeline](https://github.com/Janakinathverma/NLP-issue-triage-benchmark/actions/workflows/ci.yml/badge.svg)
+![CI Pipeline](https://github.com/Janakinathverma/NLP-issue-triage-benchmark/actions/workflows/ci.yml/badge.svg)
+[![Docker Hub](https://img.shields.io/docker/pulls/jnv007/nlp-issue-triage-benchmark)](https://hub.docker.com/r/jnv007/nlp-issue-triage-benchmark)
 
