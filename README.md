@@ -204,3 +204,6 @@ streamlit run app.py
 <img width="1050" height="750" alt="cm_linear_svm_text_title_only" src="https://github.com/user-attachments/assets/a6061f99-2ac0-4c22-b271-6584eb060c06" />
 
 <img width="1050" height="750" alt="cm_linear_svm_text_title_body" src="https://github.com/user-attachments/assets/655e7435-5f81-4f6c-8f33-c693cdf1603d" />
+
+![CI Pipeline](https://github.com/Janakinathverma/NLP-issue-triage-benchmark/actions/workflows/ci.yml/badge.svg)
+
