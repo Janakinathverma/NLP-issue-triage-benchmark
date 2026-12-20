@@ -1,7 +1,10 @@
 import argparse
+import hashlib
+import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
-import numpy as np
+
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
@@ -20,6 +23,14 @@ DEFAULT_LABEL_MAP = {
     "docs": "docs",
     "type: docs": "docs",
 }
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def normalize_whitespace(text: str) -> str:
@@ -48,6 +59,7 @@ def load_raw_data(input_csv: Path | None) -> pd.DataFrame:
 def prepare_dataset(
     input_csv: Path | None,
     output_dir: Path,
+    manifest_path: Path = Path("data/manifest.json"),
     seed: int = 42,
     val_size: float = 0.15,
     test_size: float = 0.15,
@@ -120,33 +132,67 @@ def prepare_dataset(
         random_state=seed,
     )
 
-    train_df.to_csv(output_dir / "train.csv", index=False)
-    val_df.to_csv(output_dir / "val.csv", index=False)
-    test_df.to_csv(output_dir / "test.csv", index=False)
+    train_path = output_dir / "train.csv"
+    val_path = output_dir / "val.csv"
+    test_path = output_dir / "test.csv"
 
-    print(f"Rows before dedup: {before_dedup} | after dedup: {after_dedup}")
-    print(f"Splits -> train: {len(train_df)}, val: {len(val_df)}, test: {len(test_df)}")
-    print("\nClass distribution (train):")
-    print(train_df["label"].value_counts())
+    train_df.to_csv(train_path, index=False)
+    val_df.to_csv(val_path, index=False)
+    test_df.to_csv(test_path, index=False)
+
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "source": str(input_csv) if input_csv else "sharjeelyunus/github-issues-dataset",
+        "seed": seed,
+        "rows_before_dedup": before_dedup,
+        "rows_after_dedup": after_dedup,
+        "duplicates_removed": before_dedup - after_dedup,
+        "splits": {
+            "train": {
+                "path": str(train_path),
+                "rows": len(train_df),
+                "sha256": file_sha256(train_path),
+                "label_counts": train_df["label"].value_counts().to_dict(),
+            },
+            "val": {
+                "path": str(val_path),
+                "rows": len(val_df),
+                "sha256": file_sha256(val_path),
+                "label_counts": val_df["label"].value_counts().to_dict(),
+            },
+            "test": {
+                "path": str(test_path),
+                "rows": len(test_df),
+                "sha256": file_sha256(test_path),
+                "label_counts": test_df["label"].value_counts().to_dict(),
+            },
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    print(f"Saved splits to {output_dir} (train={len(train_df)}, val={len(val_df)}, test={len(test_df)})")
+    print(f"Saved manifest to {manifest_path}")
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Prepare leakage-free issue triage splits.")
-    parser.add_argument("--input-csv", type=Path, default=None, help="Optional local CSV path.")
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Prepare deduplicated issue triage dataset splits.")
+    parser.add_argument("--input-csv", type=Path, default=None, help="Optional local CSV path")
     parser.add_argument("--output-dir", type=Path, default=Path("data/processed"))
+    parser.add_argument("--manifest-path", type=Path, default=Path("data/manifest.json"))
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--val-size", type=float, default=0.15)
     parser.add_argument("--test-size", type=float, default=0.15)
-    return parser.parse_args()
+    args = parser.parse_args()
 
-
-if __name__ == "__main__":
-    np.random.seed(42)
-    args = parse_args()
     prepare_dataset(
         input_csv=args.input_csv,
         output_dir=args.output_dir,
+        manifest_path=args.manifest_path,
         seed=args.seed,
         val_size=args.val_size,
         test_size=args.test_size,
     )
+
+
+if __name__ == "__main__":
+    main()

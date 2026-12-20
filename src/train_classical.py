@@ -1,8 +1,11 @@
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 import joblib
+import mlflow
+import mlflow.sklearn
 import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -10,6 +13,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report, f1_score
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.svm import LinearSVC
+
+EXPERIMENT_NAME = "nlp-issue-triage-benchmark"
 
 KEYWORD_RULES: list[tuple[str, list[str]]] = [
     (
@@ -131,9 +136,15 @@ def run_classical_benchmark(
     input_col: str,
     c_grid: list[float],
     seed: int = 42,
+    use_mlflow: bool = True,
 ) -> None:
     model_dir.mkdir(parents=True, exist_ok=True)
     results_dir.mkdir(parents=True, exist_ok=True)
+
+    if use_mlflow:
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "file:./mlruns")
+        mlflow.set_tracking_uri(tracking_uri)
+        mlflow.set_experiment(EXPERIMENT_NAME)
 
     train_df = pd.read_csv(data_dir / "train.csv")
     val_df = pd.read_csv(data_dir / "val.csv")
@@ -152,14 +163,27 @@ def run_classical_benchmark(
     # 1. Heuristic baseline
     val_heur_pred = predict_heuristic(X_val, majority_label)
     test_heur_pred = predict_heuristic(X_test, majority_label)
+    val_heur_metrics = evaluate_predictions(y_val, val_heur_pred)
+    test_heur_metrics = evaluate_predictions(y_test, test_heur_pred)
     metrics_summary["heuristic_baseline"] = {
-        "val": evaluate_predictions(y_val, val_heur_pred),
-        "test": evaluate_predictions(y_test, test_heur_pred),
+        "val": val_heur_metrics,
+        "test": test_heur_metrics,
     }
     print(
-        f"[Heuristic] val Macro-F1: {metrics_summary['heuristic_baseline']['val']['macro_f1']:.4f} | "
-        f"test Macro-F1: {metrics_summary['heuristic_baseline']['test']['macro_f1']:.4f}"
+        f"[Heuristic] val Macro-F1: {val_heur_metrics['macro_f1']:.4f} | "
+        f"test Macro-F1: {test_heur_metrics['macro_f1']:.4f}"
     )
+
+    if use_mlflow:
+        with mlflow.start_run(run_name=f"train_heuristic_{input_col}"):
+            mlflow.log_param("stage", "training")
+            mlflow.log_param("model_family", "heuristic")
+            mlflow.log_param("model_name", "heuristic_baseline")
+            mlflow.log_param("input_col", input_col)
+            mlflow.log_metric("val_macro_f1", float(val_heur_metrics["macro_f1"]))
+            mlflow.log_metric("val_weighted_f1", float(val_heur_metrics["weighted_f1"]))
+            mlflow.log_metric("test_macro_f1", float(test_heur_metrics["macro_f1"]))
+            mlflow.log_metric("test_weighted_f1", float(test_heur_metrics["weighted_f1"]))
 
     # 2. Tune TF-IDF + Logistic Regression & Linear SVM on validation Macro-F1
     model_specs = {
@@ -204,17 +228,37 @@ def run_classical_benchmark(
 
         val_pred = best_pipe.predict(X_val)
         test_pred = best_pipe.predict(X_test)
+        val_metrics = evaluate_predictions(y_val, val_pred)
+        test_metrics = evaluate_predictions(y_test, test_pred)
         metrics_summary[name] = {
             "best_c": best_c,
             "artifact_path": str(artifact_path),
-            "val": evaluate_predictions(y_val, val_pred),
-            "test": evaluate_predictions(y_test, test_pred),
+            "val": val_metrics,
+            "test": test_metrics,
         }
         print(
             f"--> Best [{name}] C={best_c} | "
-            f"val Macro-F1: {metrics_summary[name]['val']['macro_f1']:.4f} | "
-            f"test Macro-F1: {metrics_summary[name]['test']['macro_f1']:.4f}\n"
+            f"val Macro-F1: {val_metrics['macro_f1']:.4f} | "
+            f"test Macro-F1: {test_metrics['macro_f1']:.4f}\n"
         )
+
+        if use_mlflow:
+            with mlflow.start_run(run_name=f"train_{name}_{input_col}"):
+                mlflow.log_param("stage", "training")
+                mlflow.log_param("model_family", "classical_sparse")
+                mlflow.log_param("model_name", name)
+                mlflow.log_param("input_col", input_col)
+                mlflow.log_param("best_c", best_c)
+                mlflow.log_param("seed", seed)
+                mlflow.log_param(
+                    "artifact_size_mb",
+                    round(artifact_path.stat().st_size / (1024 * 1024), 2),
+                )
+                mlflow.log_metric("val_macro_f1", float(val_metrics["macro_f1"]))
+                mlflow.log_metric("val_weighted_f1", float(val_metrics["weighted_f1"]))
+                mlflow.log_metric("test_macro_f1", float(test_metrics["macro_f1"]))
+                mlflow.log_metric("test_weighted_f1", float(test_metrics["weighted_f1"]))
+                mlflow.sklearn.log_model(best_pipe, artifact_path="model")
 
     out_file = results_dir / f"classical_metrics_{input_col}.json"
     out_file.write_text(json.dumps(metrics_summary, indent=2))
@@ -239,6 +283,7 @@ def parse_args() -> argparse.Namespace:
         default=[0.1, 0.5, 1.0, 2.0, 5.0],
     )
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-mlflow", action="store_true", help="Disable MLflow logging.")
     return parser.parse_args()
 
 
@@ -251,4 +296,5 @@ if __name__ == "__main__":
         input_col=args.input_col,
         c_grid=args.c_grid,
         seed=args.seed,
+        use_mlflow=not args.no_mlflow,
     )

@@ -1,14 +1,11 @@
+# Technical Issue & Bug Triage: Classical NLP vs. Compact Transformer Benchmarking (with MLOps)
 
-# Technical Issue & Bug Triage: Classical NLP vs. Compact Transformer Benchmarking
-
-A self-contained Natural Language Processing (NLP) benchmarking study evaluating classical sparse text representations against compact pretrained Transformer architectures for automated software issue and ticket triage. Rather than treating model selection purely as a leaderboard exercise, this project systematically measures trade-offs across **Macro-**$F_1$, **CPU inference latency**, **model artifact footprint**, **input representation ablations**, and **linguistic failure modes**.
+A self-contained Natural Language Processing (NLP) benchmarking and MLOps project evaluating classical sparse text representations against compact pretrained Transformer architectures for automated software issue and ticket triage. Rather than treating model selection purely as a leaderboard exercise, this project measures trade-offs across **Macro-**$F_1$, **CPU inference latency**, **model artifact footprint**, **input representation ablations**, and **linguistic failure modes**, and serves the models through a containerized **FastAPI + Streamlit + MLflow + Prometheus + Grafana** stack.
 
 ## Core Research Questions
 
 1. **Representation & Model Trade-offs:** How much Macro-$F_1$ gain does fine-tuning a compact Transformer (`distilbert-base-uncased` / `nreimers/MiniLM-L6-H384-uncased`) provide over tuned **TF-IDF + Logistic Regression / Linear SVM** baselines on technical issue text?
-
 2. **Compute & Latency Efficiency:** What is the CPU inference latency gap ($\text{ms/sample}$ at batch sizes `1` and `32`) and disk footprint difference between sparse linear pipelines and compact neural models?
-
 3. **Failure Modes & Input Sensitivity:** How much signal comes from the issue title alone versus title + body, and where do models fail across short (`< 20` tokens), medium (`20–128` tokens), and long (`> 128` tokens) tickets?
 
 ## Held-Out Test Benchmark Results (`text_title_body`)
@@ -25,30 +22,92 @@ A self-contained Natural Language Processing (NLP) benchmarking study evaluating
 * **Per-Class Performance (`linear_svm_text_title_body`):** Majority classes `bug` ($F_1 = 0.9614$, support `452`) and `feature` ($F_1 = 0.9347$, support `198`) achieve high precision and recall, whereas `question` ($F_1 = 0.8611$, support `38`) and `docs` ($F_1 = 0.7606$, support `36`) account for most cross-class confusion (most notably true `docs` tickets misclassified as `bug`).
 * **Length Sensitivity:** Short issues (`< 20` tokens) reach **0.9530** Macro-$F_1$, whereas medium (`20–128` tokens: **0.8671**) and long issues (`> 128` tokens: **0.8542**) see lower Macro-$F_1$ due to issue-template boilerplate, stack traces, and multi-intent descriptions.
 
+## MLOps Architecture
+
+* **Data Versioning (Lightweight Manifest):** `src/prepare_data.py` generates `data/manifest.json` with SHA-256 hashes, row counts, split sizes, random seed, and per-split class distributions.
+* **Experiment Tracking & Model Registry (MLflow):** Training and evaluation scripts log parameters, validation/test Macro-$F_1$, Weighted-$F_1$, per-class $F_1$, CPU latency, artifact sizes, and confusion matrices to MLflow. `src/register_model.py` registers the best `linear_svm` pipeline in the **MLflow Model Registry** under `issue-triage-classifier` with the `production` alias (or `Production` stage fallback).
+* **Model Serving (FastAPI):** `src/api.py` serves live predictions for `linear_svm`, `logreg`, and `distilbert` via `POST /predict`, checks health via `GET /health`, and exposes Prometheus metrics at `GET /metrics`.
+* **Live Monitoring (Prometheus + Grafana):** Tracks `triage_requests_total`, `triage_request_latency_seconds` (p50/p95 histograms), and `triage_request_errors_total` across models and predicted labels with a pre-provisioned Grafana dashboard.
+* **Interactive Dashboard (Streamlit):** `app.py` visualizes benchmark trade-offs, confusion matrices, length-bucket sensitivity, and misclassified tickets, and routes live test predictions through FastAPI (with automatic local fallback if the API is unreachable).
+* **One-Command Orchestration (Docker Compose):** Runs MLflow, FastAPI, Streamlit, Prometheus, and Grafana together via `docker-compose.yml`.
+
 ## Repository Structure
 
 ```text
 NLP-issue-triage-benchmark/
 ├── data/
-│   └── processed/              # Stratified train.csv, val.csv, test.csv (generated)
+│   ├── manifest.json                   # Dataset SHA-256 hashes & split metadata (generated)
+│   └── processed/                      # Stratified train.csv, val.csv, test.csv (generated)
 ├── models/
-│   ├── classical/              # Saved TF-IDF + LinearSVC / LogisticRegression pipelines
-│   └── transformers/           # Saved fine-tuned DistilBERT / MiniLM checkpoints
-├── notebooks/                  # Exploratory data analysis & qualitative error inspection
-├── results/                    # Benchmark JSONs, confusion matrix PNGs, and error CSVs
+│   ├── classical/                      # Saved TF-IDF + LinearSVC / LogisticRegression pipelines
+│   └── transformers/                   # Saved fine-tuned DistilBERT / MiniLM checkpoints
+├── monitoring/
+│   ├── prometheus.yml                  # Prometheus scrape config for FastAPI /metrics
+│   └── grafana/
+│       ├── dashboards/
+│       │   └── nlp_triage_dashboard.json
+│       └── provisioning/
+│           ├── dashboards/dashboard.yml
+│           └── datasources/datasource.yml
+├── results/                            # Benchmark JSONs, confusion matrix PNGs, and error CSVs
 ├── src/
-│   ├── prepare_data.py         # Label normalization, deduplication, and stratified splitting
-│   ├── train_classical.py      # Keyword heuristic + TF-IDF (word + char n-grams) models
-│   ├── train_transformer.py    # Hugging Face DistilBERT / MiniLM fine-tuning script
-│   ├── evaluate.py             # Test Macro-F1, confusion matrices, CPU latency & disk size
-│   └── error_analysis.py       # Length-bucket slicing, title vs. body ablation & error export
-├── app.py                      # Interactive Streamlit benchmark & live triage dashboard
+│   ├── prepare_data.py                 # Label normalization, dedup, splits & manifest.json
+│   ├── train_classical.py              # Heuristic + TF-IDF baselines with MLflow logging
+│   ├── train_transformer.py            # DistilBERT / MiniLM fine-tuning with MLflow logging
+│   ├── evaluate.py                     # Test metrics, latency, disk size, plots & MLflow logging
+│   ├── error_analysis.py               # Length-bucket slicing, ablation & error CSV export
+│   ├── register_model.py               # Registers best linear_svm model in MLflow Registry
+│   └── api.py                          # FastAPI serving server + Prometheus /metrics
+├── app.py                              # Streamlit dashboard (calls FastAPI /predict)
+├── Dockerfile
+├── docker-compose.yml
+├── .dockerignore
 ├── requirements.txt
 ├── .gitignore
 └── README.md
 ```
 
-## Environment Setup
+## Quick Start with Docker Compose (Full MLOps Stack)
+
+Create an empty `mlflow.db` file first (so Docker mounts it as a file rather than a directory), then start all services:
+
+```bash
+touch mlflow.db
+docker compose up --build -d
+```
+
+Register the best `linear_svm` artifact in the MLflow Model Registry:
+
+```bash
+MLFLOW_TRACKING_URI=http://localhost:5000 python src/register_model.py
+```
+
+### Service Endpoints
+
+| Service | URL | Notes |
+| :--- | :--- | :--- |
+| **FastAPI Docs** | `http://localhost:8000/docs` | Interactive `POST /predict` and `GET /health` |
+| **Prometheus Metrics** | `http://localhost:8000/metrics` | Raw metrics scraped by Prometheus |
+| **Streamlit Dashboard** | `http://localhost:8501` | Benchmark charts & live API-backed tester |
+| **MLflow UI** | `http://localhost:5000` | Experiment tracking & Model Registry |
+| **Prometheus UI** | `http://localhost:9090` | Metric queries & scrape targets |
+| **Grafana Dashboard** | `http://localhost:3000` | Login: `admin` / `admin` |
+
+Stop all containers:
+
+```bash
+docker compose down
+```
+
+### Example API Request
+
+```bash
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"title": "TypeError when rendering table", "body": "Cannot read properties of undefined", "model": "linear_svm"}'
+```
+
+## Local Environment Setup (Without Docker)
 
 Create and activate a Python virtual environment, then install dependencies:
 
@@ -59,13 +118,13 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-> **Tip for CPU Training:** If running on a laptop without a dedicated GPU, run training and Streamlit commands directly from an Ubuntu terminal using `.venv/bin/python` (or `nohup`) to avoid IDE memory pressure.
+> **Tip for CPU Training:** If running on a laptop without a dedicated GPU, run training and Streamlit commands directly from an Ubuntu terminal using `.venv/bin/python` to avoid IDE memory pressure.
 
 ## End-to-End Experimental Workflow
 
 ### 1. Data Preparation & Leakage-Free Splitting
 
-Normalizes triage labels (`bug`, `feature`, `question`, `docs`), deduplicates identical/near-duplicate issues **prior** to splitting, and generates stratified `70% / 15% / 15%` splits:
+Normalizes triage labels (`bug`, `feature`, `question`, `docs`), deduplicates identical/near-duplicate issues **prior** to splitting, generates stratified `70% / 15% / 15%` splits, and writes `data/manifest.json`:
 
 ```bash
 python src/prepare_data.py --output-dir data/processed --seed 42
@@ -75,7 +134,7 @@ python src/prepare_data.py --output-dir data/processed --seed 42
 
 ### 2. Classical Sparse Baselines (Heuristic, Logistic Regression & Linear SVM)
 
-Fits word `(1, 2)` and character `char_wb (3, 5)` TF-IDF features strictly on `train.csv` and tunes regularization `C` on `val.csv` using Macro-$F_1$:
+Fits word `(1, 2)` and character `char_wb (3, 5)` TF-IDF features strictly on `train.csv`, tunes regularization `C` on `val.csv` using Macro-$F_1$, and logs runs to MLflow (pass `--no-mlflow` to disable):
 
 ```bash
 # Full text (Title + Body)
@@ -87,7 +146,7 @@ python src/train_classical.py --input-col text_title_only
 
 ### 3. Compact Pretrained Transformer Fine-Tuning
 
-Fine-tunes `distilbert-base-uncased` (or `nreimers/MiniLM-L6-H384-uncased`) with AdamW, linear warmup/decay, and early stopping on validation Macro-$F_1$:
+Fine-tunes `distilbert-base-uncased` (or `nreimers/MiniLM-L6-H384-uncased`) with AdamW, linear warmup/decay, early stopping on validation Macro-$F_1$, and logs metrics/summary artifacts to MLflow (pass `--no-mlflow` to disable):
 
 ```bash
 # DistilBERT on Title + Body
@@ -106,7 +165,7 @@ python src/train_transformer.py \
 
 ### 4. Quantitative Evaluation & CPU Latency Benchmarking
 
-Evaluates all saved classical and neural artifacts on `test.csv`, generating confusion matrices, per-class precision/recall/$F_1$, model artifact sizes (MB), and warmed-up CPU inference latency ($\text{ms/sample}$ for batch sizes `1` and `32`):
+Evaluates all saved classical and neural artifacts on `test.csv`, generating confusion matrices, per-class precision/recall/$F_1$, model artifact sizes (MB), warmed-up CPU inference latency ($\text{ms/sample}$ for batch sizes `1` and `32`), and logs everything to MLflow:
 
 ```bash
 python src/evaluate.py --input-col text_title_body
@@ -122,9 +181,7 @@ python src/error_analysis.py --input-col text_title_body
 python src/error_analysis.py --input-col text_title_only
 ```
 
-## Interactive Streamlit Dashboard
-
-Launch the Streamlit dashboard to inspect model trade-offs, confusion matrices, length-bucket sensitivity, misclassified tickets, and live predictions:
+### 6. Run Streamlit Dashboard Locally
 
 ```bash
 streamlit run app.py
@@ -133,12 +190,10 @@ streamlit run app.py
 ## Evaluation Metrics Summary
 
 * **Macro-**$F_1$ **Score** (primary metric weighting minority and majority issue categories equally):
-  $$
-  \text{Macro-}F_1 = \frac{1}{C} \sum_{c=1}^{C} \frac{2 \cdot \text{Precision}_c \cdot \text{Recall}_c}{\text{Precision}_c + \text{Recall}_c}
-  $$
+  $$\text{Macro-}F_1 = \frac{1}{C} \sum_{c=1}^{C} \frac{2 \cdot \text{Precision}_c \cdot \text{Recall}_c}{\text{Precision}_c + \text{Recall}_c}$$
 * **Deployment Efficiency:** CPU latency ($\text{ms/sample}$ at `batch_size=1` and `batch_size=32`) and serialized artifact footprint on disk ($\text{MB}$).
 * **Diagnostic Slices:** Input representation ablation (`text_title_only` vs. `text_title_body`), token-length sensitivity (`<20`, `20-128`, `>128`), and qualitative error categorization.
-
+* **Live Serving Telemetry:** Prometheus `triage_requests_total`, `triage_request_latency_seconds` (p50/p95), and `triage_request_errors_total` visualized in Grafana.
 
 ## Results
 

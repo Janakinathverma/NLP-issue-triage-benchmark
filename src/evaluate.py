@@ -1,15 +1,19 @@
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 import joblib
 import matplotlib.pyplot as plt
+import mlflow
 import numpy as np
 import pandas as pd
 import seaborn as sns
 import torch
 from sklearn.metrics import classification_report, confusion_matrix, f1_score
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+EXPERIMENT_NAME = "nlp-issue-triage-benchmark"
 
 
 def get_dir_size_mb(path: Path) -> float:
@@ -40,6 +44,33 @@ def save_confusion_matrix_plot(
     plt.tight_layout()
     plt.savefig(out_path, dpi=150)
     plt.close()
+
+
+def log_model_eval_to_mlflow(
+    model_key: str,
+    input_col: str,
+    metrics: dict,
+) -> None:
+    with mlflow.start_run(run_name=f"eval_{model_key}"):
+        mlflow.log_param("stage", "evaluation")
+        mlflow.log_param("model_key", model_key)
+        mlflow.log_param("model_type", metrics.get("model_type", ""))
+        mlflow.log_param("input_col", input_col)
+        mlflow.log_param("artifact_path", metrics.get("artifact_path", ""))
+
+        mlflow.log_metric("test_macro_f1", float(metrics["test_macro_f1"]))
+        mlflow.log_metric("test_weighted_f1", float(metrics["test_weighted_f1"]))
+        mlflow.log_metric("artifact_size_mb", float(metrics["artifact_size_mb"]))
+
+        for bs_key, lat_val in metrics.get("cpu_latency_ms_per_sample", {}).items():
+            mlflow.log_metric(f"cpu_latency_{bs_key}_ms", float(lat_val))
+
+        for lbl, cls_stats in metrics.get("per_class", {}).items():
+            mlflow.log_metric(f"f1_{lbl}", float(cls_stats["f1"]))
+
+        cm_path = Path(metrics.get("confusion_matrix_path", ""))
+        if cm_path.exists():
+            mlflow.log_artifact(str(cm_path), artifact_path="confusion_matrices")
 
 
 def benchmark_classical_model(
@@ -204,10 +235,16 @@ def run_evaluation(
     input_col: str,
     max_length: int = 256,
     batch_sizes: list[int] | None = None,
+    use_mlflow: bool = True,
 ) -> None:
     if batch_sizes is None:
         batch_sizes = [1, 32]
     results_dir.mkdir(parents=True, exist_ok=True)
+
+    if use_mlflow:
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "file:./mlruns")
+        mlflow.set_tracking_uri(tracking_uri)
+        mlflow.set_experiment(EXPERIMENT_NAME)
 
     test_df = pd.read_csv(data_dir / "test.csv")
     test_df[input_col] = test_df[input_col].fillna("")
@@ -229,6 +266,8 @@ def run_evaluation(
                 results_dir=results_dir,
                 batch_sizes=batch_sizes,
             )
+            if use_mlflow:
+                log_model_eval_to_mlflow(key, input_col, all_results[key])
 
     if transformer_dir.exists():
         for best_dir in sorted(transformer_dir.glob(f"*_{input_col}/best_model")):
@@ -243,6 +282,8 @@ def run_evaluation(
                 max_length=max_length,
                 batch_sizes=batch_sizes,
             )
+            if use_mlflow:
+                log_model_eval_to_mlflow(key, input_col, all_results[key])
 
     out_json = results_dir / f"evaluation_benchmark_{input_col}.json"
     out_json.write_text(json.dumps(all_results, indent=2))
@@ -265,6 +306,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--max-length", type=int, default=256)
     parser.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 32])
+    parser.add_argument("--no-mlflow", action="store_true", help="Disable MLflow logging.")
     return parser.parse_args()
 
 
@@ -278,4 +320,5 @@ if __name__ == "__main__":
         input_col=args.input_col,
         max_length=args.max_length,
         batch_sizes=args.batch_sizes,
+        use_mlflow=not args.no_mlflow,
     )

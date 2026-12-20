@@ -1,12 +1,12 @@
 import json
+import os
 from pathlib import Path
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import requests
 import streamlit as st
-import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 st.set_page_config(
     page_title="Issue Triage Benchmark Dashboard",
@@ -15,12 +15,39 @@ st.set_page_config(
 
 ROOT_DIR = Path(__file__).resolve().parent
 RESULTS_DIR = ROOT_DIR / "results"
+API_URL = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
 
 
 def load_json_if_exists(path: Path) -> dict | None:
     if path.exists():
         return json.loads(path.read_text())
     return None
+
+
+def map_model_key_for_api(model_key: str) -> str:
+    key = model_key.lower()
+    if "svm" in key:
+        return "linear_svm"
+    if "logreg" in key or "logistic" in key:
+        return "logreg"
+    if "distilbert" in key or "transformer" in key:
+        return "distilbert"
+    return "linear_svm"
+
+
+def predict_via_api(text: str, model_key: str) -> dict | None:
+    api_model = map_model_key_for_api(model_key)
+    payload = {
+        "title": text.strip(),
+        "body": "",
+        "model": api_model,
+    }
+    try:
+        resp = requests.post(f"{API_URL}/predict", json=payload, timeout=15)
+        resp.raise_for_status()
+        return resp.json()
+    except requests.RequestException:
+        return None
 
 
 @st.cache_resource
@@ -30,6 +57,9 @@ def load_classical_model(model_path_str: str):
 
 @st.cache_resource
 def load_transformer_model(model_dir_str: str):
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
     device = torch.device("cpu")
     model_dir = Path(model_dir_str)
     tokenizer = AutoTokenizer.from_pretrained(model_dir)
@@ -58,6 +88,14 @@ def predict_single_text(
         return pred, probs
 
     if model_type == "transformer" and artifact_path and Path(artifact_path).exists():
+        try:
+            import torch
+        except ImportError:
+            return (
+                "(Transformer inference is disabled in the lightweight container; install torch & transformers to run locally.)",
+                None,
+            )
+
         tokenizer, model, device = load_transformer_model(artifact_path)
         enc = tokenizer(
             [text],
@@ -322,12 +360,28 @@ sample_text = st.text_area(
     value="TypeError: Cannot read properties of undefined (reading 'map') when rendering table",
     height=110,
 )
+use_api = st.checkbox("Send request via FastAPI (tracks metrics in Prometheus/Grafana)", value=True)
+
 if st.button("Predict Category"):
-    pred_label, pred_probs = predict_single_text(
-        text=sample_text,
-        model_key=selected_model,
-        model_meta=selected_metrics,
-    )
-    st.success(f"Predicted Label ({selected_model}): **{pred_label}**")
-    if pred_probs:
-        st.json(pred_probs)
+    if not sample_text.strip():
+        st.warning("Please enter some issue text first.")
+    else:
+        api_result = predict_via_api(sample_text, selected_model) if use_api else None
+        if api_result:
+            st.success(
+                f"Predicted Label ({api_result['model']} via FastAPI): "
+                f"**{api_result['predicted_label']}** | Latency: `{api_result['latency_ms']} ms`"
+            )
+            if api_result.get("confidence") is not None:
+                st.caption(f"Confidence: {api_result['confidence']}")
+        else:
+            if use_api:
+                st.info(f"FastAPI unreachable at `{API_URL}` — falling back to local artifact inference.")
+            pred_label, pred_probs = predict_single_text(
+                text=sample_text,
+                model_key=selected_model,
+                model_meta=selected_metrics,
+            )
+            st.success(f"Predicted Label ({selected_model}): **{pred_label}**")
+            if pred_probs:
+                st.json(pred_probs)

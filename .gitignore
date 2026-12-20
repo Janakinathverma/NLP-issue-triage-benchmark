@@ -255,3 +255,7 @@ nohup.out
 
 # Environment Secrets
 .env.*
+# MLOps & Monitoring
+mlflow.db
+monitoring/prometheus_data/
+monitoring/grafana_data/

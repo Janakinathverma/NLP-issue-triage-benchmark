@@ -4,6 +4,7 @@ import os
 import random
 from pathlib import Path
 from typing import Any
+import mlflow
 import numpy as np
 import pandas as pd
 import torch
@@ -17,6 +18,8 @@ from transformers import (
     TrainingArguments,
 )
 
+EXPERIMENT_NAME = "nlp-issue-triage-benchmark"
+
 
 def seed_everything(seed: int) -> None:
     random.seed(seed)
@@ -24,6 +27,11 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def get_dir_size_mb(path: Path) -> float:
+    total_bytes = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+    return round(total_bytes / (1024 * 1024), 2)
 
 
 class IssueTriageDataset(Dataset):
@@ -133,9 +141,15 @@ def train_transformer(
     epochs: int = 4,
     lr: float = 3e-5,
     seed: int = 42,
+    use_mlflow: bool = True,
 ) -> None:
     seed_everything(seed)
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+    if use_mlflow:
+        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "file:./mlruns")
+        mlflow.set_tracking_uri(tracking_uri)
+        mlflow.set_experiment(EXPERIMENT_NAME)
 
     train_df = pd.read_csv(data_dir / "train.csv")
     val_df = pd.read_csv(data_dir / "val.csv")
@@ -249,6 +263,31 @@ def train_transformer(
     }
     out_file = results_dir / f"transformer_{safe_model_tag}_{input_col}.json"
     out_file.write_text(json.dumps(summary, indent=2))
+
+    if use_mlflow:
+        with mlflow.start_run(run_name=f"train_{safe_model_tag}_{input_col}"):
+            mlflow.log_param("stage", "training")
+            mlflow.log_param("model_family", "compact_transformer")
+            mlflow.log_param("model_name", model_name)
+            mlflow.log_param("input_col", input_col)
+            mlflow.log_param("max_length", max_length)
+            mlflow.log_param("batch_size", batch_size)
+            mlflow.log_param("epochs", epochs)
+            mlflow.log_param("lr", lr)
+            mlflow.log_param("seed", seed)
+            mlflow.log_param("best_model_dir", str(best_model_dir))
+            mlflow.log_param("artifact_size_mb", get_dir_size_mb(best_model_dir))
+
+            mlflow.log_metric("val_macro_f1", float(val_metrics["macro_f1"]))
+            mlflow.log_metric("val_weighted_f1", float(val_metrics["weighted_f1"]))
+            mlflow.log_metric("test_macro_f1", float(test_metrics["macro_f1"]))
+            mlflow.log_metric("test_weighted_f1", float(test_metrics["weighted_f1"]))
+
+            for lbl, score in test_metrics.get("per_class_f1", {}).items():
+                mlflow.log_metric(f"test_f1_{lbl}", float(score))
+
+            mlflow.log_artifact(str(out_file), artifact_path="summaries")
+
     print(f"Saved best model to {best_model_dir}")
     print(f"Saved metrics to {out_file}")
 
@@ -275,6 +314,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=4)
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--no-mlflow", action="store_true", help="Disable MLflow logging.")
     return parser.parse_args()
 
 
@@ -291,4 +331,5 @@ if __name__ == "__main__":
         epochs=args.epochs,
         lr=args.lr,
         seed=args.seed,
+        use_mlflow=not args.no_mlflow,
     )
