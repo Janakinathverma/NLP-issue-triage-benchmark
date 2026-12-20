@@ -1,0 +1,43 @@
+{
+  "created_at": "2026-12-20T14:43:41.601315+00:00",
+  "source": "sharjeelyunus/github-issues-dataset",
+  "seed": 42,
+  "rows_before_dedup": 4826,
+  "rows_after_dedup": 4826,
+  "duplicates_removed": 0,
+  "splits": {
+    "train": {
+      "path": "data/processed/train.csv",
+      "rows": 3378,
+      "sha256": "e3ab8351a3567f9558c14b29084e4b3baa1f3ce3996d7c0a70dd7d56ad588100",
+      "label_counts": {
+        "bug": 2108,
+        "feature": 923,
+        "question": 178,
+        "docs": 169
+      }
+    },
+    "val": {
+      "path": "data/processed/val.csv",
+      "rows": 724,
+      "sha256": "4ca5a79980056436e81da21544a9e2ea74867700b9e20ad1a4187d18fab39d43",
+      "label_counts": {
+        "bug": 451,
+        "feature": 198,
+        "question": 39,
+        "docs": 36
+      }
+    },
+    "test": {
+      "path": "data/processed/test.csv",
+      "rows": 724,
+      "sha256": "109cdc39861ab96b0bdf4a083aa94e80720234db88333bc4950878984704bc93",
+      "label_counts": {
+        "bug": 452,
+        "feature": 198,
+        "question": 38,
+        "docs": 36
+      }
+    }
+  }
+}

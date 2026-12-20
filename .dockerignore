@@ -1,0 +1,10 @@
+.venv/
+.git/
+.gitignore
+.idea/
+.vscode/
+mlruns/
+mlflow.db
+notebooks/
+monitoring/prometheus_data/
+monitoring/grafana_data/
